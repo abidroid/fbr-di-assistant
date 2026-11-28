@@ -511,6 +511,9 @@ The API is at https://localhost/api/docs.
    nano .env
    ```
 
+   Give the live site **its own Neon branch** (e.g. `live`, created as "schema only") and use
+   its direct connection string as `DATABASE_URL`. A database shared with your laptop would list
+   documents whose vectors and files exist only on the laptop's Qdrant and disk.
    Add `DOMAIN=<server-ip-with-dashes>.sslip.io` (for example `203-0-113-5.sslip.io`). [sslip.io](https://sslip.io) resolves that name to the IP, so Let's Encrypt can issue a real certificate without buying a domain.
 5. **Start the stack and migrate the database.** The first start takes a few minutes while the models download; `ps` shows `api` as `healthy` when it's ready.
 
@@ -520,13 +523,17 @@ The API is at https://localhost/api/docs.
    docker compose -f docker-compose.prod.yml ps
    ```
 
-6. **Seed the demo account from your laptop.** The corpus PDFs are on the laptop, not the server.
+   On a "schema only" branch the tables already exist but Alembic's version row was not copied,
+   so `upgrade` fails with `relation "users" already exists`. Run `alembic stamp head` instead
+   (same `run --rm api` prefix): it records the version without touching the tables.
+
+6. **Open the site.** The live instance starts empty: each user signs up and uploads their own
+   documents in the browser. Optionally, `scripts/seed_demo.py` fills an account with the whole
+   corpus from your laptop (where the PDFs are):
 
    ```bash
    uv run python scripts/seed_demo.py --base-url https://<domain>/api --email <demo-email>
    ```
-
-   Large documents embed in the background. The script waits until each one is `ready`.
 
 ### Operate
 
