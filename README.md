@@ -14,6 +14,9 @@ test?", with the rule behind them.
 
 Portfolio 1 (Production RAG Service), IEC Cohort 35.
 
+**Live app:** https://77-216-135-245.sslip.io · **API docs (Swagger):**
+https://77-216-135-245.sslip.io/api/docs · see [Deployment](#deployment).
+
 ---
 
 ## Contents
@@ -426,12 +429,157 @@ Source: [`evals/results/2026-11-22_final_ur.md`](evals/results/2026-11-22_final_
 
 ## Deployment
 
-**Status: pending.** The planned production setup is one Linux VPS (4 vCPU / 8 GB RAM) running
-Docker Compose with three services: `api` (FastAPI + models), `qdrant` (with a persistent volume) and
-`caddy` (serves the built frontend and reverse-proxies the API with automatic HTTPS). Neon
-PostgreSQL and Langfuse stay as managed cloud services.
+**Live since 28 November 2026.**
 
-Live URL: *to be added after deployment.*
+| | URL |
+| --- | --- |
+| App | https://77-216-135-245.sslip.io |
+| API docs (Swagger) | https://77-216-135-245.sslip.io/api/docs |
+| Health check | https://77-216-135-245.sslip.io/api/health |
+
+The live instance starts empty: sign up, upload documents (for example the corpus PDFs listed in
+[Corpus](#corpus)) and ask questions about them. It uses its own Neon branch, so accounts and
+documents are separate from local development.
+
+One Linux VPS (Contabo Cloud VPS 8: 8 vCPU / 24 GB RAM / 290 GB NVMe, Ubuntu 24.04, region Hub
+Europe) runs three containers with Docker Compose
+([`docker-compose.prod.yml`](docker-compose.prod.yml)). Neon PostgreSQL (Singapore), Anthropic and
+Langfuse stay managed cloud services. The address is a free [sslip.io](https://sslip.io) name that
+resolves to the server's IP, so Caddy gets a real Let's Encrypt certificate without a purchased
+domain.
+
+```text
+browser --HTTPS--> caddy (:80/:443) --/api/*--> api (:8000) --> qdrant (:6333)
+                     |                           |--> Neon PostgreSQL
+                     +-- React app (static)       +--> Anthropic, Langfuse
+```
+
+| Container | Image | What it does |
+| --- | --- | --- |
+| `caddy` | [`frontend/Dockerfile`](frontend/Dockerfile) | Serves the built React app, forwards `/api/*` to the API (prefix stripped), gets and renews the HTTPS certificate automatically ([`Caddyfile`](Caddyfile)) |
+| `api` | [`Dockerfile`](Dockerfile) | FastAPI with BGE-M3, BM25 and the reranker; one worker (each worker would load its own ~5 GB of models); runs as a non-root user |
+| `qdrant` | `qdrant/qdrant:v1.20.1` | Vector database; no published port, reachable only by the API |
+
+Design choices:
+
+- **Only Caddy publishes ports.** Docker-published ports bypass the `ufw` firewall, so `api` and `qdrant` publish none.
+- **Model weights live in a volume, not in the image.** They download once on first start (~4.5 GB), so the image stays small and rebuilds stay fast.
+- **CPU-only torch on Linux** (`[tool.uv.sources]` in `pyproject.toml`). PyPI's Linux wheel would add several GB of CUDA libraries the server never uses.
+- **Secrets stay in `.env` on the server.** They're read at container start and never copied into an image ([`.dockerignore`](.dockerignore)).
+- **Evaluations run locally, never against the live app.**
+- **Production has its own Neon branch.** A database shared with the laptop would list documents whose vectors and files exist only on the laptop's Qdrant and disk.
+
+**Measured on the live server** (one question about a JSON sample in the 51-page API spec,
+`timings_ms` from the response): guardrails 1.8 s, retrieval 6.0 s, **rerank 64.9 s**, generation
+3.0 s, total 73.9 s. Reranking 15 candidates is pure CPU work. Here it took about 3-4x longer than on
+the development laptop (~15-20 s), because the VPS's vCPUs are shared and JSON-sample chunks are
+long. A GPU would bring reranking under a second (~$220-500/month, rejected for a demo). Without
+code changes, `RERANK_CANDIDATES` in `.env` trades speed for quality: 8 instead of 15 roughly halves
+the time. It was left at the evaluated value of 15.
+
+### Run the production stack locally
+
+Needs Docker Desktop and a network that reaches Neon on port 5432.
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml logs -f api   # first start downloads the models
+```
+
+Open https://localhost. The browser warns about Caddy's local certificate, which is expected.
+The API is at https://localhost/api/docs.
+
+### Deploy to a VPS (Ubuntu 24.04)
+
+1. **Order the server** with your SSH public key (`ssh-keygen -t ed25519` if you have none) and log in:
+   `ssh root@<server-ip>`.
+2. **Secure it.** Create a normal user, then turn off password and root logins:
+
+   ```bash
+   apt update && apt upgrade -y && reboot
+   # log in again as root, then:
+   adduser deploy && usermod -aG sudo deploy
+   mkdir -p /home/deploy/.ssh && cp ~/.ssh/authorized_keys /home/deploy/.ssh/
+   chown -R deploy:deploy /home/deploy/.ssh
+   chmod 700 /home/deploy/.ssh && chmod 600 /home/deploy/.ssh/authorized_keys
+   ```
+
+   Check that `ssh deploy@<server-ip>` and `sudo whoami` work **before** you lock root out. Then, as `deploy`:
+
+   ```bash
+   # A drop-in named 00-* is read first, and sshd keeps the first value it sees.
+   # The image's 50-cloud-init.conf turns password login ON, so editing the main
+   # sshd_config would be silently overridden.
+   sudo tee /etc/ssh/sshd_config.d/00-hardening.conf > /dev/null <<'EOF'
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   PermitRootLogin no
+   EOF
+   sudo sshd -t && sudo systemctl restart ssh
+   sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443 && sudo ufw enable
+   ```
+
+   From now on, log in with `ssh deploy@<server-ip>`. If the server was ordered without your SSH
+   key, add it before step 2 (from PowerShell, asks for the root password once):
+   `Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | ssh root@<server-ip> "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"`.
+3. **Install Docker:**
+
+   ```bash
+   curl -fsSL https://get.docker.com | sudo sh
+   sudo usermod -aG docker deploy   # log out and back in afterwards
+   ```
+
+4. **Get the code and write `.env`** by hand on the server. Copy the keys from `.env.example`. The production overrides (Qdrant address, CORS, Langfuse environment) are already set in the compose file.
+
+   ```bash
+   git clone https://github.com/abidroid/fbr-di-assistant.git && cd fbr-di-assistant
+   nano .env
+   ```
+
+   Give the live site **its own Neon branch** (e.g. `live`, created as "schema only") and use
+   its direct connection string as `DATABASE_URL`. A database shared with your laptop would list
+   documents whose vectors and files exist only on the laptop's Qdrant and disk.
+   Add `DOMAIN=<server-ip-with-dashes>.sslip.io` (for example `203-0-113-5.sslip.io`). [sslip.io](https://sslip.io) resolves that name to the IP, so Let's Encrypt can issue a real certificate without buying a domain.
+5. **Start the stack and migrate the database.** The first start takes a few minutes while the models download; `ps` shows `api` as `healthy` when it's ready.
+
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   docker compose -f docker-compose.prod.yml run --rm api alembic upgrade head
+   docker compose -f docker-compose.prod.yml ps
+   ```
+
+   On a "schema only" branch the tables already exist but Alembic's version row was not copied,
+   so `upgrade` fails with `relation "users" already exists`. Run `alembic stamp head` instead
+   (same `run --rm api` prefix): it records the version without touching the tables.
+
+6. **Open the site.** The live instance starts empty: each user signs up and uploads their own
+   documents in the browser. Optionally, `scripts/seed_demo.py` fills an account with the whole
+   corpus from your laptop (where the PDFs are):
+
+   ```bash
+   uv run python scripts/seed_demo.py --base-url https://<domain>/api --email <demo-email>
+   ```
+
+### Operate
+
+```bash
+# Update after a push to main (the server was first deployed from feature/deploy;
+# once that branch is merged, switch once with: git checkout main)
+git pull && docker compose -f docker-compose.prod.yml up -d --build
+
+# Apply a changed .env (a plain restart keeps the old environment)
+docker compose -f docker-compose.prod.yml up -d --force-recreate api
+
+# Logs (one line per request, with request_id) and status
+docker compose -f docker-compose.prod.yml logs -f --tail 100 api
+docker compose -f docker-compose.prod.yml ps
+
+# Back up uploads and vectors (users and documents rows are in Neon)
+docker run --rm -v fbr-di-assistant_uploads:/data -v "$PWD":/backup alpine \
+  tar czf /backup/uploads.tgz -C /data .
+docker run --rm -v fbr-di-assistant_qdrant_storage:/data -v "$PWD":/backup alpine \
+  tar czf /backup/qdrant.tgz -C /data .
+```
 
 ---
 
@@ -439,7 +587,8 @@ Live URL: *to be added after deployment.*
 
 - Built in phases, one feature branch per phase (`feature/project-setup`, `feature/auth`,
   `feature/evals-golden-set`, `feature/ingestion`, `feature/retrieval`, `feature/ask-endpoint`,
-  `feature/guardrails`, `feature/observability`, `feature/frontend`, `feature/multilingual`), each
+  `feature/guardrails`, `feature/observability`, `feature/frontend`, `feature/multilingual`,
+  `feature/deploy`), each
   merged into `main` through a pull request with Conventional Commits.
 - The phase plan is in [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md).
 - Built with Claude Code as a pair programmer: exported sessions are in
@@ -456,6 +605,10 @@ Live URL: *to be added after deployment.*
 - Text inside documents is treated as data, never as instructions; the system prompt carries a
   random canary, and any answer that leaks it (or an API key / JWT-like string) is replaced with a
   refusal.
+- Live server: SSH accepts keys only and refuses root logins. A normal `deploy` user runs
+  everything. `ufw` allows only 22, 80 and 443, and only Caddy publishes ports, so the API and
+  Qdrant are unreachable from outside. HTTPS is enforced with HSTS. The API container runs as a
+  non-root user, and production secrets exist only in `.env` on the server.
 
 ---
 
