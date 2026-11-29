@@ -1,6 +1,7 @@
 # Manual testing on the live deployment
 
-Run through the deployed site (`https://<domain>`) after `scripts/seed_demo.py` has finished.
+Run through the deployed site (`https://<domain>`). It starts empty: the documents for the chat
+rows are uploaded in the browser in section 2 (use the corpus PDFs, e.g. the DI API technical spec).
 Automated tests (`uv run pytest`) use fakes for the models and the LLM. This checklist covers what
 only the real stack can show: real models, real Claude, a real browser, HTTPS and the server itself.
 
@@ -22,7 +23,7 @@ planted_instruction.pdf) plus three you make on the spot: an empty `.txt`, a `.c
 | A2 | Sign up with a new email | Logged in, empty document list | | |
 | A3 | Sign up again with the same email | "Email already registered" message | | |
 | A4 | Log in with a wrong password | Readable error, no crash | | |
-| A5 | Log out, then log in as the demo user | Seeded documents listed | | |
+| A5 | Log out, then log in again | Back on the documents page | | |
 
 ## 2. Documents
 

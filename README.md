@@ -14,6 +14,9 @@ test?", with the rule behind them.
 
 Portfolio 1 (Production RAG Service), IEC Cohort 35.
 
+**Live app:** https://77-216-135-245.sslip.io · **API docs (Swagger):**
+https://77-216-135-245.sslip.io/api/docs · see [Deployment](#deployment).
+
 ---
 
 ## Contents
@@ -426,11 +429,24 @@ Source: [`evals/results/2026-11-22_final_ur.md`](evals/results/2026-11-22_final_
 
 ## Deployment
 
-**Live URL:** *to be added after deployment.*
+**Live since 28 November 2026.**
 
-One Linux VPS (Contabo Cloud VPS, 8 vCPU / 24 GB RAM, Ubuntu 24.04) runs three containers with
-Docker Compose ([`docker-compose.prod.yml`](docker-compose.prod.yml)). Neon PostgreSQL, Anthropic
-and Langfuse stay managed cloud services.
+| | URL |
+| --- | --- |
+| App | https://77-216-135-245.sslip.io |
+| API docs (Swagger) | https://77-216-135-245.sslip.io/api/docs |
+| Health check | https://77-216-135-245.sslip.io/api/health |
+
+The live instance starts empty: sign up, upload documents (for example the corpus PDFs listed in
+[Corpus](#corpus)) and ask questions about them. It uses its own Neon branch, so accounts and
+documents are separate from local development.
+
+One Linux VPS (Contabo Cloud VPS 8: 8 vCPU / 24 GB RAM / 290 GB NVMe, Ubuntu 24.04, region Hub
+Europe) runs three containers with Docker Compose
+([`docker-compose.prod.yml`](docker-compose.prod.yml)). Neon PostgreSQL (Singapore), Anthropic and
+Langfuse stay managed cloud services. The address is a free [sslip.io](https://sslip.io) name that
+resolves to the server's IP, so Caddy gets a real Let's Encrypt certificate without a purchased
+domain.
 
 ```text
 browser --HTTPS--> caddy (:80/:443) --/api/*--> api (:8000) --> qdrant (:6333)
@@ -451,6 +467,15 @@ Design choices:
 - **CPU-only torch on Linux** (`[tool.uv.sources]` in `pyproject.toml`). PyPI's Linux wheel would add several GB of CUDA libraries the server never uses.
 - **Secrets stay in `.env` on the server.** They're read at container start and never copied into an image ([`.dockerignore`](.dockerignore)).
 - **Evaluations run locally, never against the live app.**
+- **Production has its own Neon branch.** A database shared with the laptop would list documents whose vectors and files exist only on the laptop's Qdrant and disk.
+
+**Measured on the live server** (one question about a JSON sample in the 51-page API spec,
+`timings_ms` from the response): guardrails 1.8 s, retrieval 6.0 s, **rerank 64.9 s**, generation
+3.0 s, total 73.9 s. Reranking 15 candidates is pure CPU work. Here it took about 3-4x longer than on
+the development laptop (~15-20 s), because the VPS's vCPUs are shared and JSON-sample chunks are
+long. A GPU would bring reranking under a second (~$220-500/month, rejected for a demo). Without
+code changes, `RERANK_CANDIDATES` in `.env` trades speed for quality: 8 instead of 15 roughly halves
+the time. It was left at the evaluated value of 15.
 
 ### Run the production stack locally
 
@@ -538,8 +563,12 @@ The API is at https://localhost/api/docs.
 ### Operate
 
 ```bash
-# Update after a push to main
+# Update after a push to main (the server was first deployed from feature/deploy;
+# once that branch is merged, switch once with: git checkout main)
 git pull && docker compose -f docker-compose.prod.yml up -d --build
+
+# Apply a changed .env (a plain restart keeps the old environment)
+docker compose -f docker-compose.prod.yml up -d --force-recreate api
 
 # Logs (one line per request, with request_id) and status
 docker compose -f docker-compose.prod.yml logs -f --tail 100 api
@@ -558,7 +587,8 @@ docker run --rm -v fbr-di-assistant_qdrant_storage:/data -v "$PWD":/backup alpin
 
 - Built in phases, one feature branch per phase (`feature/project-setup`, `feature/auth`,
   `feature/evals-golden-set`, `feature/ingestion`, `feature/retrieval`, `feature/ask-endpoint`,
-  `feature/guardrails`, `feature/observability`, `feature/frontend`, `feature/multilingual`), each
+  `feature/guardrails`, `feature/observability`, `feature/frontend`, `feature/multilingual`,
+  `feature/deploy`), each
   merged into `main` through a pull request with Conventional Commits.
 - The phase plan is in [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md).
 - Built with Claude Code as a pair programmer: exported sessions are in
@@ -575,6 +605,10 @@ docker run --rm -v fbr-di-assistant_qdrant_storage:/data -v "$PWD":/backup alpin
 - Text inside documents is treated as data, never as instructions; the system prompt carries a
   random canary, and any answer that leaks it (or an API key / JWT-like string) is replaced with a
   refusal.
+- Live server: SSH accepts keys only and refuses root logins. A normal `deploy` user runs
+  everything. `ufw` allows only 22, 80 and 443, and only Caddy publishes ports, so the API and
+  Qdrant are unreachable from outside. HTTPS is enforced with HSTS. The API container runs as a
+  non-root user, and production secrets exist only in `.env` on the server.
 
 ---
 
