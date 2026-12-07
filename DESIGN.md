@@ -35,7 +35,9 @@ The answering model (Claude Sonnet 5.5) receives the six reranked document chunk
    the results as numbered `<web_result n="W1" url=".." title="..">` blocks in a `tool_result`, and
    the model answers from them with `[W1]` citations. Code puts *"From the web (not your
    documents):"* in front of the answer and a web disclaimer after it.
-3. **Neither answers it:** it returns the exact refusal *"I couldn't find this in your documents."*
+3. **Neither answers it:** it refuses with a fixed sentence and invents nothing: *"I couldn't find
+   this in your documents."*, or after a search *"I couldn't find this in your documents or on the
+   web."*
 
 ```text
 /ask -> guardrails -> rewrite -> retrieve (hybrid + rerank, top 6)
