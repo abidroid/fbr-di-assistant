@@ -29,7 +29,7 @@ https://77-216-135-245.sslip.io/api/docs · see [Deployment](#deployment).
 - [Setup](#setup)
 - [Running](#running)
 - [API reference](#api-reference)
-- [Evaluation results](#evaluation-results)
+- [Evaluation results](#evaluation-results) (full detail in [EVAL.md](EVAL.md))
 - [Deployment](#deployment)
 - [Development process](#development-process)
 - [Security notes](#security-notes)
@@ -60,6 +60,12 @@ https://77-216-135-245.sslip.io/api/docs · see [Deployment](#deployment).
   not by the model; invented `[n]` references are removed, and an answer with no valid citation is
   regenerated once and then refused.
 - Refusal when the best rerank score is below the tuned threshold, or when the model finds no answer.
+- **Agentic web search** (Assignment 07): the answering model also has a `web_search` tool
+  (Tavily) and decides itself, through tool calling, whether your documents answer the question.
+  If they do not, it searches the web and answers from the results. Those answers are labelled
+  "From the web (not your documents)", cite `[W1]`-style markers and list their URLs in
+  `web_sources`, never in `citations`. If neither source answers, it refuses. Web text is treated
+  as data only. See [DESIGN.md](DESIGN.md#web-search-agent-assignment-07).
 - Follow-up questions rewritten into standalone questions using the last 6 turns.
 - **Urdu**: ask in Urdu, get the answer, refusal and disclaimer in Urdu (BGE-M3 matches Urdu
   questions to English chunks without translation).
@@ -81,6 +87,9 @@ https://77-216-135-245.sslip.io/api/docs · see [Deployment](#deployment).
 - React + Vite + TypeScript, Tailwind CSS v4 and shadcn/ui: login/signup, drag-and-drop upload,
   documents table, chat with clickable `[n]` citations, and a **retrieved-chunks panel** showing the
   chunk count, cosine similarity and rerank score of every chunk.
+- A **web sources panel** next to the retrieved chunks whenever the assistant searched: the
+  queries, search time and each result (title link, URL, snippet, cited / suspicious flags). An
+  answer badge says whether it came from your documents or the web.
 
 ---
 
@@ -100,8 +109,12 @@ ASK     React -> POST /ask
           -> follow-up rewrite             (Haiku, only when there is history)
           -> retrieval: dense top 30 + bm25 top 30 -> RRF fusion
                      -> rerank top 15 (bge-reranker-v2-m3) -> boosts -> top 6
-          -> best score below threshold?   -> "I couldn't find this in your documents."
-          -> generation                    (Sonnet, JSON answer, citations built by code)
+          -> web search on (TAVILY_API_KEY set):
+               agent loop: Sonnet(chunks + question, tools=[web_search]) decides:
+                 answer from documents | call web_search -> Tavily -> answer from web | refuse
+             web search off:
+               best score below threshold? -> "I couldn't find this in your documents."
+               generation                  (Sonnet, JSON answer, citations built by code)
           -> guardrails.check_output       (canary / key / JWT leak check)
           -> AskResponse (answer, citations, retrieved chunks with scores, timings)
         every step traced in Langfuse; one log line per request
@@ -154,15 +167,17 @@ app/
   services/             auth_service.py, document_service.py, ...
   ingestion/            validate.py, extract.py, chunk.py, embed.py, store.py
   retrieval.py          hybrid search, RRF, rerank, boosts, threshold
-  generation.py         prompt, LLM call, JSON parsing, citation check, refusal
+  generation.py         prompt, LLM call, JSON parsing, citation check, refusal, web search agent loop
   guardrails.py         input checks, output leak check, suspicious-text flagging
   observability.py      logging, request-id middleware, Langfuse tracing
+  web_search.py         web_search tool: Tavily client, escaped <web_result> blocks, test fake
 alembic/                database migrations
 evals/
-  golden_set.jsonl      50 English + 8 Urdu questions with source labels and reference answers
+  golden_set.jsonl      50 English + 8 Urdu questions, plus 12 web-routing questions
   configs/*.yaml        baseline, structure_dense, structure_hybrid, final
-  metrics.py            hit rate@k, recall@k, MRR
+  metrics.py            hit rate@k, recall@k, MRR, routing accuracy, search latency
   run_eval.py           one command: ingest, retrieve, answer, judge, report
+  run_routing_eval.py   web search routing evaluation (Assignment 07)
   judge.py              LLM-as-judge and faithfulness/correctness scoring
   results/              dated JSON + Markdown reports
 notebooks/              01_extract ... 05_answer (committed with outputs)
@@ -171,6 +186,8 @@ corpus/                 README.md, manifest.jsonl, faqs.jsonl (PDFs are git-igno
 scripts/                build_faqs.py, download_legal_refs.py, metrics_report.py
 frontend/               React app (see frontend/README.md)
 docs/                   DEVELOPMENT_PLAN.md, learning-logs/, ai-logs/
+DESIGN.md               design decisions, incl. the web search agent
+EVAL.md                 all evaluation results, incl. web search routing
 ```
 
 ---
@@ -233,6 +250,7 @@ copy .env.example .env       # then fill in the values
 | Ingestion | `EMBEDDER` (`local` / `api`), `EMBEDDING_MODEL`, `SPARSE_MODEL`, `RERANKER_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `QDRANT_COLLECTION`, `HNSW_M`, ... |
 | Retrieval | `CANDIDATES` (30), `TOP_K` (6), `RERANK_CANDIDATES` (15), `REFUSAL_THRESHOLD` (0.03), `RRF_K`, `EXACT_TOKEN_BOOST` |
 | LLM | `LLM_MODEL`, `SMALL_MODEL`, `LLM_TIMEOUT_S`, `LLM_MAX_RETRIES`, optional `PROMPT_CANARY` |
+| Web search | `TAVILY_API_KEY` (free at tavily.com; empty = documents only), `WEB_SEARCH_ENABLED` (true), `WEB_MAX_SEARCHES` (2), `WEB_MAX_RESULTS` (5), `WEB_TIMEOUT_S` |
 | API | `RATE_LIMIT`, `CORS_ORIGINS`, `LOG_LEVEL`, `HEALTH_TIMEOUT_S` |
 
 Only the secrets group must be filled in; everything else has a sensible default in `app/config.py`.
@@ -313,6 +331,9 @@ uv run python -m evals.run_eval --config final --stage full --split heldout
 
 # Urdu questions plus their English originals
 uv run python -m evals.run_eval --config final --language ur --split all
+
+# Web search routing (12 routing questions; needs TAVILY_API_KEY, calls Anthropic + Tavily)
+uv run python -m evals.run_routing_eval
 ```
 
 Options: `--split tune|heldout|all`, `--language all|en|ur`, `--stage retrieval|full`, `--reingest`
@@ -368,9 +389,18 @@ embedded in a background task; the frontend polls `GET /documents/{doc_id}` unti
   "chunk_count": 6,
   "retrieved_chunks": [{"n": 1, "chunk_id": "…", "filename": "…", "page_start": 0, "section_path": "…",
                         "text": "…", "similarity": 0.0, "rerank_score": 0.0}],
-  "timings_ms": {"guardrails": 0, "retrieval": 0, "rerank": 0, "generation": 0, "total": 0}
+  "answer_source": "documents",
+  "web_searched": false,
+  "web_queries": [],
+  "web_sources": [],
+  "timings_ms": {"guardrails": 0, "retrieval": 0, "rerank": 0, "generation": 0, "web_search": 0, "total": 0}
 }
 ```
+
+When the model decides to search, `answer_source` is `"web"`, the answer starts with
+"From the web (not your documents):" and cites `[W1]`, and each result appears in `web_sources`
+as `{"n": 1, "title": "…", "url": "https://…", "snippet": "…", "cited": true, "suspicious": false}`.
+`citations` holds document citations only.
 
 **Error body** (every error, including 422 and 500):
 
@@ -384,46 +414,17 @@ Full schemas and examples (including an Urdu `/ask` example) are in Swagger at `
 
 ## Evaluation results
 
-Golden set: [`evals/golden_set.jsonl`](evals/golden_set.jsonl), 50 English questions (30 `tune`,
-20 `heldout`) across exact codes, field rules, legal rules, reworded FAQs, tables/matrices,
-multi-part, screenshot-only, version-sensitive and unanswerable questions, plus 8 Urdu
-translations. Each question is labelled with document + page range (not chunk ids), so different
-chunking strategies are compared fairly.
+Full results, sources and analysis: **[EVAL.md](EVAL.md)**. Golden set:
+[`evals/golden_set.jsonl`](evals/golden_set.jsonl) (50 English + 8 Urdu questions, plus 14
+web-routing questions), labelled with document + page range.
 
-### Retrieval: configuration comparison (tune split, k = 5)
-
-| Config | What changes | hit@5 | recall@5 | MRR |
-| --- | --- | --- | --- | --- |
-| `baseline` | Fixed 512-token chunks, dense only | 0.720 | 0.660 | 0.451 |
-| `structure_dense` | Structure-aware chunks, dense only | 0.800 | 0.720 | 0.640 |
-| `structure_hybrid` | + BM25 sparse, RRF fusion | 0.800 | 0.800 | 0.640 |
-| **`final`** | + reranker + exact-token and authority boosts | **0.920** | **0.880** | **0.753** |
-
-Source: [`evals/results/2026-11-20_retrieval_comparison.md`](evals/results/2026-11-20_retrieval_comparison.md).
-The reranker is the main latency cost (CPU cross-encoder), traded for +12 points of hit rate.
-
-### Answers: `final` config (tune split, 30 questions, judge `claude-opus-5-5`)
-
-| Metric | Value |
+| What | Result |
 | --- | --- |
-| Faithfulness (answered) | 0.909 |
-| Answer correctness (factual F1) | 0.658 |
-| Judge: correct / partly / wrong | 24 / 4 / 2 |
-| Citation support | 1.000 |
-| Unanswerable questions correctly refused | 100% |
-| False refusals | 4% |
-
-Source: [`evals/results/2026-11-20_final_full.md`](evals/results/2026-11-20_final_full.md), which
-also contains the refusal-threshold sweep and the per-question failure list.
-
-### Urdu (bonus)
-
-| Asked in | n | hit@5 | recall@5 | MRR |
-| --- | --- | --- | --- | --- |
-| English original | 8 | 1.000 | 0.929 | 0.857 |
-| Urdu translation | 8 | 1.000 | 0.929 | 0.786 |
-
-Source: [`evals/results/2026-11-22_final_ur.md`](evals/results/2026-11-22_final_ur.md).
+| Retrieval, `final` config (tune split, k = 5) | hit@5 0.920, recall@5 0.880, MRR 0.753 (baseline 0.720 / 0.660 / 0.451) |
+| Answers (judge `claude-opus-5-5`) | faithfulness 0.909, citation support 1.000, unanswerable refused 100%, false refusals 4% |
+| Urdu questions | hit@5 1.000, recall@5 0.929 (same as their English originals) |
+| **Web search routing** (Assignment 07, 14 questions) | search decision **86%**, outcome **100%** (every answer from the right source, nothing invented) |
+| Extra latency of a web search | **+12.6 s** median (33.2 s vs 20.7 s), mostly the extra Sonnet turn; Tavily itself ~1 s |
 
 ---
 

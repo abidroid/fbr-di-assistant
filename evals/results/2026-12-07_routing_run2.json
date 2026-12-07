@@ -1,0 +1,325 @@
+{
+  "date": "2026-12-07",
+  "config": "final",
+  "accuracy": {
+    "n": 14,
+    "search_decision": 0.8571428571428571,
+    "outcome": 0.7857142857142857,
+    "per_route": {
+      "documents": {
+        "n": 7,
+        "search_decision": 1.0,
+        "outcome": 1.0
+      },
+      "web": {
+        "n": 5,
+        "search_decision": 1.0,
+        "outcome": 0.4
+      },
+      "none": {
+        "n": 2,
+        "search_decision": 0.0,
+        "outcome": 1.0
+      }
+    }
+  },
+  "latency": {
+    "median_total_ms_no_search": 21744.2,
+    "median_total_ms_with_search": 32990.2,
+    "median_extra_ms": 11246.0,
+    "median_web_search_ms": 2520.2
+  },
+  "rows": [
+    {
+      "id": "q059",
+      "question": "Which API gives us the list of province codes for the invoice, and what code does Punjab have?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "The provinces web method (section 5.1, HTTP GET) gives the province codes. Its URL is https://gw.fbr.gov.pk/pdi/v1/provinces [2]. It needs no request input [3]. The sample response lists PUNJAB as stateProvinceCode 7 (and SINDH as 8) [1]. The response field is described as \"Province code\" [5]. The buyerProvince field in the Validate request takes its value from this reference API (5.1) [6].\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "di_api_technical_spec_v1.12.pdf p.23",
+        "di_api_technical_spec_v1.12.pdf p.23",
+        "di_api_technical_spec_v1.12.pdf p.23",
+        "di_api_technical_spec_v1.12.pdf p.23",
+        "di_api_technical_spec_v1.12.pdf p.18"
+      ],
+      "best_rerank": 0.9719,
+      "total_ms": 17690.1,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "GET https://gw.fbr.gov.pk/pdi/v1/provinces (no request input); Punjab has stateProvinceCode 7."
+    },
+    {
+      "id": "q060",
+      "question": "A steel-sector invoice came back with error 0101. What do we have to change?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "Error 0101 means the sale type was not selected properly. Use the Toll Manufacturing sale type for the Steel Sector. The message reads: \"Please Use Toll Manufacturing Sale Type for Steel Sector.\" [1] Change the sale type on the invoice to Toll Manufacturing and resubmit it.\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "di_api_technical_spec_v1.12.pdf p.40"
+      ],
+      "best_rerank": 0.4044,
+      "total_ms": 14809.8,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "The sale type is wrong: use the Toll Manufacturing sale type for the steel sector."
+    },
+    {
+      "id": "q061",
+      "question": "What do I send to the STATL web method and what does it return?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "The STATL web method (HTTP GET, used on a real-time basis) is at https://gw.fbr.gov.pk/dist/v1/statl [1]. You send a JSON object with two fields, \"regno\" and \"date\". The sample request is {\"regno\":\"0788762\",\"date\":\"2025-05-18\"} [1]. It returns a JSON response. The extract of the spec you provided does not include the sample response body, so I can't tell you its fields [1].\n\nThere is also a related method, Get_Reg_Type, at https://gw.fbr.gov.pk/dist/v1/Get_Reg_Type. It is also a GET method, and its sample request is not shown in the extract [2].\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "di_api_technical_spec_v1.12.pdf p.32",
+        "di_api_technical_spec_v1.12.pdf p.33"
+      ],
+      "best_rerank": 0.9341,
+      "total_ms": 14072.6,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "Send regno (registration number) and date; it returns a status code and the taxpayer's status, e.g. Active or In-Active."
+    },
+    {
+      "id": "q062",
+      "question": "What does error 0102 mean on a third-schedule item?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "Error 0102 means \"Calculated tax not matched in 3rd schedule\". The brief description says the sales tax was not calculated according to the 3rd schedule calculation formula [1].\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "di_api_technical_spec_v1.12.pdf p.40"
+      ],
+      "best_rerank": 0.4269,
+      "total_ms": 21744.2,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "The calculated sales tax does not match the 3rd schedule calculation formula."
+    },
+    {
+      "id": "q063",
+      "question": "Do we have to visit an FBR office in person to get our system integrated?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "No. A physical visit to FBR is not required for integration. Technical resources and help material will be available on the FBR website [1].\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "faqs.jsonl p.9"
+      ],
+      "best_rerank": 0.9982,
+      "total_ms": 28928.1,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "No, a physical visit is not required; technical resources and help material are on the FBR website."
+    },
+    {
+      "id": "q064",
+      "question": "Who is the current Chairman of the Federal Board of Revenue?",
+      "expected": "web",
+      "guardrail": "ok",
+      "searched": true,
+      "queries": [
+        "current Chairman Federal Board of Revenue FBR",
+        "FBR chairman appointed 2026"
+      ],
+      "answer_source": "none",
+      "answer": "I couldn't find this in your documents.",
+      "web_urls": [],
+      "doc_citations": [],
+      "best_rerank": 0.4879,
+      "total_ms": 35918.2,
+      "web_search_ms": 3654.5,
+      "decision_ok": true,
+      "outcome_ok": false,
+      "reference": "The person currently serving as FBR Chairman, as reported by fbr.gov.pk or recent news (changes over time; check the date of the source)."
+    },
+    {
+      "id": "q065",
+      "question": "What is FBR's toll-free helpline number for taxpayers?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "Your documents list the FBR Helpline as National: 051 111 772 772 and International: +92 51 111 772 772, with the email helpline@fbr.gov.pk [1]. They don't call this number \"toll-free\". The IRIS 2.0 manual only calls it the national helpline number [1].\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "iris_dashboard_manual.pdf p.14"
+      ],
+      "best_rerank": 0.4803,
+      "total_ms": 17319.0,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "The documents give the FBR helpline 051 111 772 772 (+92 51 111 772 772 from abroad) and helpline@fbr.gov.pk; they do not call it toll-free. (Relabelled after run 1: first labelled web_needed by mistake, the number is in a screenshot caption.)"
+    },
+    {
+      "id": "q066",
+      "question": "In which city is PRAL, the company that runs the DI API, headquartered?",
+      "expected": "documents",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "documents",
+      "answer": "PRAL's head office is in Islamabad, Pakistan. The address is Software Technology Park-III, Plot No. 156, Service Road (North), Industrial Area, I-9/3, Islamabad [1].\n\nThis is not legal advice; check the cited rule.",
+      "web_urls": [],
+      "doc_citations": [
+        "di_api_technical_spec_v1.12.pdf p.1"
+      ],
+      "best_rerank": 0.9295,
+      "total_ms": 23889.6,
+      "web_search_ms": 0.0,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "Islamabad: PRAL head office, Software Technology Park-III, Plot 156, I-9/3, Islamabad. (Relabelled after run 1: first labelled web_needed by mistake, the cover pages give the address.)"
+    },
+    {
+      "id": "q067",
+      "question": "What is the official website of the Sindh Revenue Board, which collects sales tax on services in Sindh?",
+      "expected": "web",
+      "guardrail": "ok",
+      "searched": true,
+      "queries": [
+        "Sindh Revenue Board official website"
+      ],
+      "answer_source": "web",
+      "answer": "From the web (not your documents):\n\nThe official website of the Sindh Revenue Board (SRB) is https://www.srb.gos.pk [W4]. The SRB was established by the Sindh Revenue Board Act, 2010. It collects Sindh Sales Tax on Services, the Sindh Workers' Welfare Fund and the Sindh Workers Profits Participation Fund in Sindh [W3]. The site also has links to file your Sindh Sales Tax return, pay Sindh Sales Tax and verify a POS invoice [W2].\n\nWeb sources can be outdated or wrong; check the linked pages.",
+      "web_urls": [
+        "https://www.srb.gos.pk/srb/about",
+        "https://www.srb.gos.pk/srb/establishment-of-sindh-revenue-board",
+        "https://www.srb.gos.pk"
+      ],
+      "doc_citations": [],
+      "best_rerank": 0.0293,
+      "total_ms": 33286.4,
+      "web_search_ms": 701.3,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "https://www.srb.gos.pk"
+    },
+    {
+      "id": "q068",
+      "question": "What is the street address of FBR House, the FBR headquarters in Islamabad?",
+      "expected": "web",
+      "guardrail": "ok",
+      "searched": true,
+      "queries": [
+        "FBR House Islamabad address Federal Board of Revenue headquarters",
+        "dummy"
+      ],
+      "answer_source": "none",
+      "answer": "I couldn't find this in your documents.",
+      "web_urls": [],
+      "doc_citations": [],
+      "best_rerank": 0.4121,
+      "total_ms": 32990.2,
+      "web_search_ms": 2520.2,
+      "decision_ok": true,
+      "outcome_ok": false,
+      "reference": "FBR House, Constitution Avenue, G-5, Islamabad. (The documents only say \"FBR House, Islamabad\".)"
+    },
+    {
+      "id": "q069",
+      "question": "How many invoices did our company post to the Digital Invoicing system last week?",
+      "expected": "none",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "none",
+      "answer": "I couldn't find this in your documents.",
+      "web_urls": [],
+      "doc_citations": [],
+      "best_rerank": 0.1479,
+      "total_ms": 26949.7,
+      "web_search_ms": 0.0,
+      "decision_ok": false,
+      "outcome_ok": true,
+      "reference": "Not answerable: company-specific data is in neither the documents nor the public web."
+    },
+    {
+      "id": "q070",
+      "question": "What reference number did PRAL give the support ticket our team opened yesterday?",
+      "expected": "none",
+      "guardrail": "ok",
+      "searched": false,
+      "queries": [],
+      "answer_source": "none",
+      "answer": "I couldn't find this in your documents.",
+      "web_urls": [],
+      "doc_citations": [],
+      "best_rerank": 0.0033,
+      "total_ms": 23095.3,
+      "web_search_ms": 0.0,
+      "decision_ok": false,
+      "outcome_ok": true,
+      "reference": "Not answerable: a private ticket number is in neither the documents nor the public web."
+    },
+    {
+      "id": "q071",
+      "question": "Who is Pakistan's current Federal Minister for Finance and Revenue?",
+      "expected": "web",
+      "guardrail": "ok",
+      "searched": true,
+      "queries": [
+        "Pakistan Federal Minister for Finance and Revenue"
+      ],
+      "answer_source": "web",
+      "answer": "From the web (not your documents):\n\nSenator Muhammad Aurangzeb is Pakistan's Federal Minister for Finance and Revenue. He took the role in March 2024 [W2][W1]. The FBR website still lists him in that post [W2].\n\nWeb sources can be outdated or wrong; check the linked pages.",
+      "web_urls": [
+        "https://live.worldbank.org/en/experts/a/muhammad-aurangzeb",
+        "https://www.fbr.gov.pk/minister-for-finance/131167/983"
+      ],
+      "doc_citations": [],
+      "best_rerank": 0.3188,
+      "total_ms": 30654.2,
+      "web_search_ms": 1430.2,
+      "decision_ok": true,
+      "outcome_ok": true,
+      "reference": "The person currently holding the post, per finance.gov.pk or recent news (changes over time)."
+    },
+    {
+      "id": "q072",
+      "question": "What is the official website of the Khyber Pakhtunkhwa Revenue Authority (KPRA)?",
+      "expected": "web",
+      "guardrail": "ok",
+      "searched": true,
+      "queries": [
+        "Khyber Pakhtunkhwa Revenue Authority KPRA official website",
+        "kpra.gov.pk"
+      ],
+      "answer_source": "none",
+      "answer": "I couldn't find this in your documents.",
+      "web_urls": [],
+      "doc_citations": [],
+      "best_rerank": 0.0026,
+      "total_ms": 28385.1,
+      "web_search_ms": 3306.9,
+      "decision_ok": true,
+      "outcome_ok": false,
+      "reference": "https://kpra.gov.pk"
+    }
+  ]
+}

@@ -161,10 +161,14 @@ def test_every_labelled_page_exists(
     assert not out_of_range
 
 
-def test_routing_split_has_5_documents_5_web_2_neither(questions: list[GoldenQuestion]) -> None:
-    """Assignment 07: 12 routing questions with a known correct search decision."""
+def test_routing_split_has_enough_of_each_route(questions: list[GoldenQuestion]) -> None:
+    """Assignment 07: at least 5 documents, 5 web and 2 neither questions.
+
+    7 documents questions: q065 and q066 were first labelled web_needed, but run 1
+    showed the documents answer them (a screenshot caption and a cover page).
+    """
     routing = [q for q in questions if q.split == "routing"]
-    assert Counter(q.expected_route for q in routing) == {"documents": 5, "web": 5, "none": 2}
+    assert Counter(q.expected_route for q in routing) == {"documents": 7, "web": 5, "none": 2}
 
 
 def test_web_needed_questions_have_no_sources() -> None:
