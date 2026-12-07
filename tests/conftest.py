@@ -15,8 +15,11 @@ import os
 os.environ["DATABASE_URL"] = "postgresql://test:test@localhost:5432/unused"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-not-for-production"
 os.environ["ANTHROPIC_API_KEY"] = "test-key-not-real"
+# Tests never call Tavily: web search is off unless a test injects a fake searcher.
+os.environ["WEB_SEARCH_ENABLED"] = "false"
 
 from collections.abc import AsyncIterator, Iterator  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
@@ -40,6 +43,7 @@ from app.deps import (  # noqa: E402
     get_reranker,
     get_session_factory,
     get_sparse_embedder,
+    get_web_searcher,
 )
 from app.generation import FakeLLM  # noqa: E402
 from app.guardrails import FakeClassifier, limiter  # noqa: E402
@@ -49,6 +53,7 @@ from app.ingestion.extract import Extractor  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.observability import NoopTracer, RecordingTracer, set_tracer  # noqa: E402
 from app.retrieval import FakeReranker  # noqa: E402
+from app.web_search import FakeWebSearcher  # noqa: E402
 
 TEST_PASSWORD = "a-long-secret-phrase"
 
@@ -204,6 +209,23 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+@dataclass
+class WebSlot:
+    """Holds the web searcher the test app uses; None = web search off.
+
+    Attributes:
+        searcher: Set to a `FakeWebSearcher` to turn the agent on in a test.
+    """
+
+    searcher: FakeWebSearcher | None = None
+
+
+@pytest.fixture
+def web_slot() -> WebSlot:
+    """Web search is off unless a test puts a fake searcher in the slot."""
+    return WebSlot()
+
+
 @pytest.fixture
 async def db_client(
     db_sessionmaker: async_sessionmaker[AsyncSession],
@@ -212,6 +234,7 @@ async def db_client(
     captioner: FakeCaptioner,
     fake_llm: FakeLLM,
     classifier: FakeClassifier,
+    web_slot: WebSlot,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """Yield an HTTP client for an app that uses the real test database.
 
@@ -235,6 +258,8 @@ async def db_client(
     application.dependency_overrides[get_llm] = lambda: fake_llm
     application.dependency_overrides[get_classifier] = lambda: classifier
     application.dependency_overrides[get_session_factory] = lambda: db_sessionmaker
+    # Read per request, so a test can turn web search on after the client exists.
+    application.dependency_overrides[get_web_searcher] = lambda: web_slot.searcher
     transport = httpx.ASGITransport(app=application, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
         yield http

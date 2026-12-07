@@ -2,8 +2,16 @@
 
 Flow: input guardrails (injection/jailbreak -> 400, off-topic -> polite
 refusal) -> (no searchable documents -> fixed message) -> rewrite a follow-up
--> retrieve -> refuse without an LLM call if retrieval is under the threshold
--> generate a cited answer -> output leak check -> `AskResponse`.
+-> retrieve -> generate -> output leak check -> `AskResponse`.
+
+Generation has two modes:
+
+* Web search on (a `WebSearcher` is configured): the model always sees the
+  retrieved chunks plus a ``web_search`` tool and decides itself whether to
+  search. The retrieval threshold no longer refuses up front: a score rule
+  deciding "documents are not enough" is exactly what the model must decide.
+* Web search off: documents only; refuse without an LLM call if retrieval is
+  under the threshold, as in Portfolio 1.
 
 `answer_question` needs no database, so the evaluation runs exactly the
 same pipeline as the API; `ask` adds the input guardrails and the per-user
@@ -13,7 +21,8 @@ document check.
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +35,7 @@ from app.generation import (
     GenerationResult,
     detect_language,
     generate,
+    generate_with_tools,
     leak_markers,
     refusal,
     rewrite_followup,
@@ -33,7 +43,8 @@ from app.generation import (
 from app.models import Document, DocumentStatus, User
 from app.observability import span, trace
 from app.retrieval import RetrievalConfig, RetrievalResult, RetrievedChunk, Retrievers, retrieve
-from app.schemas import AskRequest, AskResponse, Citation, RetrievedChunkOut, Timings
+from app.schemas import AskRequest, AskResponse, Citation, RetrievedChunkOut, Timings, WebSource
+from app.web_search import WebSearcher
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +74,9 @@ async def ask(
     llm: LLM,
     classifier: guardrails.InputClassifier,
     request_id: str,
+    searcher: WebSearcher | None = None,
 ) -> AskResponse:
-    """Answer a user's question from their own documents.
+    """Answer a user's question from their own documents (or the web, if needed).
 
     Args:
         session: Database session.
@@ -74,6 +86,7 @@ async def ask(
         llm: The model client.
         classifier: The input guardrail classifier.
         request_id: Id of this request, echoed in the response.
+        searcher: The web search tool's client; None = documents only.
 
     Returns:
         A cited answer or a refusal.
@@ -90,7 +103,9 @@ async def ask(
         tags=["api"],
         input={"question": request.question, "history_turns": len(request.history)},
     ) as root:
-        response = await _ask(session, user, request, retrievers, llm, classifier, request_id)
+        response = await _ask(
+            session, user, request, retrievers, llm, classifier, request_id, searcher
+        )
         root.update(output=trace_output(response))
         return response
 
@@ -103,6 +118,7 @@ async def _ask(
     llm: LLM,
     classifier: guardrails.InputClassifier,
     request_id: str,
+    searcher: WebSearcher | None,
 ) -> AskResponse:
     """Run `ask` inside its trace (same arguments, returns and raises as `ask`)."""
     started = time.perf_counter()
@@ -139,6 +155,7 @@ async def _ask(
         llm,
         request_id=request_id,
         guardrails_ms=guard_ms,
+        searcher=searcher,
     )
     return outcome.response
 
@@ -158,6 +175,9 @@ def trace_output(response: AskResponse) -> dict[str, object]:
         "language": response.language,
         "citations": [f"{c.filename} p.{c.page_start}" for c in response.citations],
         "chunk_count": response.chunk_count,
+        "answer_source": response.answer_source,
+        "web_queries": response.web_queries,
+        "web_sources": [source.url for source in response.web_sources],
         "timings_ms": response.timings_ms.model_dump(),
     }
 
@@ -180,7 +200,7 @@ async def count_ready_documents(session: AsyncSession, user: User) -> int:
 
 async def answer_question(
     question: str,
-    history: list[tuple[str, str]],
+    history: Sequence[tuple[str, str]],
     owner_id: uuid.UUID,
     retrievers: Retrievers,
     llm: LLM,
@@ -189,6 +209,7 @@ async def answer_question(
     config: RetrievalConfig | None = None,
     collection: str | None = None,
     guardrails_ms: float = 0.0,
+    searcher: WebSearcher | None = None,
 ) -> AskOutcome:
     """Run the full question-answering pipeline (no database needed).
 
@@ -202,6 +223,7 @@ async def answer_question(
         config: Retrieval steps (defaults to the final system).
         collection: Qdrant collection (defaults to the app's).
         guardrails_ms: Time the input checks already took (added to timings).
+        searcher: The web search tool's client; None = documents only.
 
     Returns:
         The response plus the intermediate results.
@@ -220,8 +242,12 @@ async def answer_question(
 
     generation_started = time.perf_counter()
     result: GenerationResult | None = None
-    with span("generation", chunks=len(found.chunks)) as step:
-        if found.below_threshold:
+    with span("generation", chunks=len(found.chunks), web=searcher is not None) as step:
+        if searcher is not None:
+            # The model decides, through tool calling, whether to search.
+            result = await generate_with_tools(standalone, found.chunks, llm, searcher)
+            answer = result
+        elif found.below_threshold:
             # The documents almost certainly do not hold the answer: refuse
             # without paying for (or waiting on) an LLM call.
             answer = refusal(detect_language(question), "below_threshold")
@@ -232,6 +258,8 @@ async def answer_question(
             answerable=answer.answerable,
             refusal_reason=answer.refusal_reason,
             cited=[ref.n for ref in answer.citations],
+            source=answer.source,
+            web_queries=answer.web_queries,
         )
     generation_ms = _ms_since(generation_started)
 
@@ -247,7 +275,8 @@ async def answer_question(
             rewrite_ms + found.timings_ms.get("embed", 0) + found.timings_ms.get("search", 0), 1
         ),
         rerank=found.timings_ms.get("rerank", 0.0),
-        generation=generation_ms,
+        generation=round(generation_ms - answer.web_search_ms, 1),
+        web_search=answer.web_search_ms,
         total=_ms_since(started),
     )
     response = build_response(answer, found.chunks, timings, request_id)
@@ -272,13 +301,20 @@ def _check_leaks(answer: GenerationResult) -> GenerationResult:
     # Log the kind of leak only; logging the text would repeat the leak. The
     # log filter adds the request id to the line.
     logger.warning("Output guardrail replaced an answer (%s)", leak)
-    return refusal(answer.language, f"leak_{leak}")
+    # Keep the record of what was searched (the decision itself was fine);
+    # the leaked text and its citations go.
+    return replace(
+        refusal(answer.language, f"leak_{leak}"),
+        web_queries=answer.web_queries,
+        web_results=answer.web_results,
+        web_search_ms=answer.web_search_ms,
+    )
 
 
 def build_response(
     answer: GenerationResult, chunks: list[RetrievedChunk], timings: Timings, request_id: str
 ) -> AskResponse:
-    """Assemble the API response; citations come from chunk metadata only.
+    """Assemble the API response; citations come from chunk and web metadata only.
 
     Args:
         answer: Generated answer or refusal.
@@ -314,6 +350,18 @@ def build_response(
         )
         for n, chunk in enumerate(chunks, start=1)
     ]
+    cited_web = set(answer.web_citations)
+    web_sources = [
+        WebSource(
+            n=result.n,
+            title=result.title,
+            url=result.url,
+            snippet=result.content,
+            cited=result.n in cited_web,
+            suspicious=result.suspicious,
+        )
+        for result in answer.web_results
+    ]
     return AskResponse(
         request_id=request_id,
         answer=answer.answer,
@@ -323,6 +371,10 @@ def build_response(
         general_context=answer.general_context,
         chunk_count=len(chunks),
         retrieved_chunks=retrieved,
+        answer_source=answer.source if answer.answerable else "none",
+        web_searched=bool(answer.web_queries),
+        web_queries=list(answer.web_queries),
+        web_sources=web_sources,
         timings_ms=timings,
     )
 

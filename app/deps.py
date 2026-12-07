@@ -22,6 +22,7 @@ from app.models import User
 from app.retrieval import Reranker, Retrievers
 from app.services import auth_service
 from app.services.document_service import Pipeline
+from app.web_search import WebSearcher
 
 # Reads "Authorization: Bearer <token>" and tells Swagger where to log in, which
 # enables its Authorize button. auto_error=False: a missing token gives None
@@ -101,6 +102,15 @@ def get_classifier(request: Request) -> InputClassifier:
 
 
 ClassifierDep = Annotated[InputClassifier, Depends(get_classifier)]
+
+
+def get_web_searcher(request: Request) -> WebSearcher | None:
+    """Return the web search client, or None when web search is off (no key)."""
+    # getattr: test apps skip the lifespan, so the attribute may not exist there.
+    return getattr(request.app.state, "web_searcher", None)
+
+
+WebSearcherDep = Annotated[WebSearcher | None, Depends(get_web_searcher)]
 
 
 def get_retrievers(

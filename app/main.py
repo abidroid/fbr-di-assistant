@@ -40,6 +40,7 @@ from app.observability import (
 from app.retrieval import create_reranker
 from app.routes import ask, auth, documents, health
 from app.schemas import ErrorDetail, ErrorResponse
+from app.web_search import TavilySearcher
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.llm = ClaudeLLM()
     # The input guardrail shares that client; it only asks a different model.
     app.state.classifier = LLMClassifier(app.state.llm)
+    app.state.web_searcher = create_web_searcher()
     try:
         await ensure_collection(app.state.qdrant)
     except Exception:
@@ -88,8 +90,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Spans are sent in background batches; flush so the last ones are not lost.
         shutdown_tracing()
         await app.state.qdrant.close()
+        if app.state.web_searcher is not None:
+            await app.state.web_searcher.aclose()
         # Close pooled Neon connections cleanly instead of letting them be dropped.
         await engine.dispose()
+
+
+def create_web_searcher() -> TavilySearcher | None:
+    """Create the web search client if web search is on and a key is set.
+
+    Returns:
+        The Tavily client, or None (the model then gets no web_search tool and
+        answers from the documents only).
+    """
+    if not settings.web_search_enabled or settings.tavily_api_key is None:
+        logger.info("Web search is off (WEB_SEARCH_ENABLED=false or no TAVILY_API_KEY)")
+        return None
+    logger.info("Web search is on (Tavily); the model decides when to use it")
+    return TavilySearcher(settings.tavily_api_key.get_secret_value())
 
 
 def error_response(

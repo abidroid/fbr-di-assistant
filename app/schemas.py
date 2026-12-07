@@ -362,6 +362,30 @@ class RetrievedChunkOut(BaseModel):
     rerank_score: float | None
 
 
+class WebSource(BaseModel):
+    """A web search result shown in the "web sources" panel, cited as ``[Wn]``.
+
+    Kept apart from `Citation` on purpose: a web page is never presented as
+    one of the user's documents.
+
+    Attributes:
+        n: The number used as ``[Wn]`` in the answer.
+        title: Page title.
+        url: Page address.
+        snippet: The extract the model read (plain text).
+        cited: True if the answer cites this result.
+        suspicious: True if the extract contains instruction-like phrases
+            (passed to the model as data only, flagged for the user).
+    """
+
+    n: int
+    title: str
+    url: str
+    snippet: str
+    cited: bool
+    suspicious: bool
+
+
 class Timings(BaseModel):
     """Milliseconds spent in each stage of the request.
 
@@ -369,7 +393,9 @@ class Timings(BaseModel):
         guardrails: Input and output checks.
         retrieval: Follow-up rewrite, query embedding and search.
         rerank: Cross-encoder reranking and boosts.
-        generation: The answering model call(s) and citation check.
+        generation: The answering model call(s) and citation check, without
+            the time spent waiting for web searches.
+        web_search: Waiting for web searches (0 when the model did not search).
         total: The whole pipeline.
     """
 
@@ -377,6 +403,7 @@ class Timings(BaseModel):
     retrieval: float
     rerank: float
     generation: float
+    web_search: float = 0.0
     total: float
 
 
@@ -392,6 +419,11 @@ class AskResponse(BaseModel):
         general_context: Background from general knowledge; never cited.
         chunk_count: How many chunks the answer was generated from.
         retrieved_chunks: Those chunks, best first.
+        answer_source: ``documents``, ``web`` (the answer is labelled as coming
+            from the web and cites ``[Wn]``) or ``none`` (a refusal).
+        web_searched: True if the model decided to search the web.
+        web_queries: The queries it searched for.
+        web_sources: The web results it read, cited as ``[Wn]``.
         timings_ms: Time per stage.
     """
 
@@ -403,6 +435,10 @@ class AskResponse(BaseModel):
     general_context: str | None
     chunk_count: int
     retrieved_chunks: list[RetrievedChunkOut]
+    answer_source: Literal["documents", "web", "none"] = "none"
+    web_searched: bool = False
+    web_queries: list[str] = Field(default_factory=list)
+    web_sources: list[WebSource] = Field(default_factory=list)
     timings_ms: Timings
 
     model_config = ConfigDict(
@@ -442,6 +478,10 @@ class AskResponse(BaseModel):
                             "rerank_score": 0.93,
                         }
                     ],
+                    "answer_source": "documents",
+                    "web_searched": False,
+                    "web_queries": [],
+                    "web_sources": [],
                     "timings_ms": {
                         "guardrails": 0.4,
                         "retrieval": 820.5,
@@ -479,6 +519,41 @@ class AskResponse(BaseModel):
                         "rerank": 14100.0,
                         "generation": 5200.0,
                         "total": 20150.5,
+                    },
+                },
+                {
+                    "request_id": "4c5d6e7f8a9b4c0d9e1f2a3b4c5d6e7f",
+                    "answer": (
+                        "From the web (not your documents):\n\n"
+                        "FBR announced the extension in a press release on its website [W1]."
+                        "\n\nWeb sources can be outdated or wrong; check the linked pages."
+                    ),
+                    "answerable": True,
+                    "language": "en",
+                    "citations": [],
+                    "general_context": None,
+                    "chunk_count": 6,
+                    "retrieved_chunks": [],
+                    "answer_source": "web",
+                    "web_searched": True,
+                    "web_queries": ["FBR Digital Invoicing deadline extension 2026"],
+                    "web_sources": [
+                        {
+                            "n": 1,
+                            "title": "FBR extends Digital Invoicing integration deadline",
+                            "url": "https://www.fbr.gov.pk/",
+                            "snippet": "The Federal Board of Revenue has extended ...",
+                            "cited": True,
+                            "suspicious": False,
+                        }
+                    ],
+                    "timings_ms": {
+                        "guardrails": 0.4,
+                        "retrieval": 800.0,
+                        "rerank": 14000.0,
+                        "generation": 6100.0,
+                        "web_search": 1450.0,
+                        "total": 22350.4,
                     },
                 },
                 {

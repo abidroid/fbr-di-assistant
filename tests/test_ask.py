@@ -12,7 +12,9 @@ import pytest
 
 from app.config import settings
 from app.exceptions import UpstreamUnavailableError
-from app.generation import FakeLLM, ModelAnswer, StandaloneQuestion
+from app.generation import AgentAnswer, FakeLLM, ModelAnswer, SearchRequest, StandaloneQuestion
+from app.web_search import FakeWebSearcher, WebResult
+from tests.conftest import WebSlot
 
 RULE_TEXT = (
     "150V. Extension in due date of integration. The Commissioner may, on a request, "
@@ -63,7 +65,17 @@ async def test_answer_has_citations_built_from_metadata(
     assert citation["chunk_id"] == body["retrieved_chunks"][0]["chunk_id"]
     assert body["chunk_count"] == len(body["retrieved_chunks"]) >= 1
     assert body["request_id"] == response.headers["X-Request-ID"]
-    assert set(body["timings_ms"]) == {"guardrails", "retrieval", "rerank", "generation", "total"}
+    assert set(body["timings_ms"]) == {
+        "guardrails",
+        "retrieval",
+        "rerank",
+        "generation",
+        "web_search",
+        "total",
+    }
+    # Web search is off in this test app, so the answer is from the documents.
+    assert body["answer_source"] == "documents"
+    assert body["web_searched"] is False
     # The model saw the document as a numbered block.
     assert '<document n="1"' in fake_llm.calls[0].prompt
 
@@ -254,3 +266,107 @@ async def test_urdu_user_without_documents_gets_the_urdu_empty_index_message(
     body = (await ask(db_client, auth_headers, URDU_QUESTION)).json()
     assert body["answer"] == settings.empty_index_messages["ur"]
     assert body["language"] == "ur"
+
+
+# --- Web search agent ------------------------------------------------------------------
+
+WEB_PAGE = WebResult(
+    n=1,
+    title="FBR press release",
+    url="https://www.fbr.gov.pk/press",
+    content="FBR extended the Digital Invoicing deadline.",
+)
+
+
+def agent_reply(
+    text: str,
+    source: str,
+    cited: list[int] | None = None,
+    cited_web: list[int] | None = None,
+    answerable: bool = True,
+) -> AgentAnswer:
+    """Build a scripted final answer of the web search agent."""
+    return AgentAnswer(
+        answer=text,
+        cited_chunks=cited or [],
+        answerable=answerable,
+        general_context=None,
+        language="en",
+        source=source,
+        cited_web=cited_web or [],
+    )
+
+
+@pytest.mark.usefixtures("with_document")
+async def test_web_answer_lists_web_sources_apart_from_citations(
+    db_client: httpx.AsyncClient,
+    auth_headers: dict[str, str],
+    fake_llm: FakeLLM,
+    web_slot: WebSlot,
+) -> None:
+    web_slot.searcher = FakeWebSearcher([WEB_PAGE])
+    fake_llm.replies += [
+        SearchRequest(queries=["FBR DI deadline extension"]),
+        agent_reply("The deadline was extended [W1].", "web", cited_web=[1]),
+    ]
+    response = await ask(db_client, auth_headers, "Was the DI deadline extended last month?")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["answer_source"] == "web"
+    assert body["web_searched"] is True
+    assert body["web_queries"] == ["FBR DI deadline extension"]
+    assert body["answer"].startswith(settings.web_answer_labels["en"])
+    # Web pages appear only in web_sources, never as document citations.
+    assert body["citations"] == []
+    [source] = body["web_sources"]
+    assert source == {
+        "n": 1,
+        "title": WEB_PAGE.title,
+        "url": WEB_PAGE.url,
+        "snippet": WEB_PAGE.content,
+        "cited": True,
+        "suspicious": False,
+    }
+    assert body["timings_ms"]["web_search"] >= 0
+    # The retrieved chunks are still shown next to the web sources.
+    assert body["retrieved_chunks"]
+
+
+@pytest.mark.usefixtures("with_document")
+async def test_documents_answer_with_web_on_does_not_search(
+    db_client: httpx.AsyncClient,
+    auth_headers: dict[str, str],
+    fake_llm: FakeLLM,
+    web_slot: WebSlot,
+) -> None:
+    web_slot.searcher = FakeWebSearcher([WEB_PAGE])
+    fake_llm.replies.append(agent_reply("Up to thirty days [1].", "documents", cited=[1]))
+    body = (await ask(db_client, auth_headers)).json()
+    assert body["answer_source"] == "documents"
+    assert body["web_searched"] is False
+    assert body["web_sources"] == []
+    assert [c["n"] for c in body["citations"]] == [1]
+    assert web_slot.searcher.queries == []
+
+
+@pytest.mark.usefixtures("with_document")
+async def test_weak_retrieval_is_left_to_the_model_when_web_is_on(
+    db_client: httpx.AsyncClient,
+    auth_headers: dict[str, str],
+    fake_llm: FakeLLM,
+    web_slot: WebSlot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A threshold that refuses everything: with web search on it must not
+    # decide anything; the model still gets the question and the tool.
+    monkeypatch.setattr(settings, "refusal_threshold", 2.0)
+    web_slot.searcher = FakeWebSearcher([])
+    fake_llm.replies += [
+        SearchRequest(queries=["our invoice count"]),
+        agent_reply("n/a", "none", answerable=False),
+    ]
+    body = (await ask(db_client, auth_headers, "How many invoices did we post?")).json()
+    assert body["answerable"] is False
+    assert body["answer"] == settings.refusal_messages["en"]
+    assert body["answer_source"] == "none"
+    assert body["web_searched"] is True
