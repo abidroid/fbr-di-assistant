@@ -367,6 +367,6 @@ async def test_weak_retrieval_is_left_to_the_model_when_web_is_on(
     ]
     body = (await ask(db_client, auth_headers, "How many invoices did we post?")).json()
     assert body["answerable"] is False
-    assert body["answer"] == settings.refusal_messages["en"]
+    assert body["answer"] == settings.web_refusal_messages["en"]
     assert body["answer_source"] == "none"
     assert body["web_searched"] is True

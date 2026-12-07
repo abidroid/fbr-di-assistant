@@ -13,9 +13,12 @@ from app.generation import (
     AgentAnswer,
     FakeLLM,
     SearchRequest,
+    ToolCall,
+    WebTrace,
     build_agent_system_prompt,
     extract_web_citations,
     generate_with_tools,
+    run_tool_calls,
 )
 from app.web_search import FakeWebSearcher, WebResult
 from tests.unit.test_generation import make_chunk
@@ -97,7 +100,8 @@ async def test_neither_source_answers_gives_the_exact_refusal() -> None:
     result = await generate_with_tools(QUESTION, CHUNKS, llm, FakeWebSearcher([OTHER_PAGE]))
 
     assert result.answerable is False
-    assert result.answer == settings.refusal_messages["en"]
+    # Both sources were tried, and the refusal says so.
+    assert result.answer == settings.web_refusal_messages["en"]
     assert result.source == "none"
     # The refusal still records that the model searched (for the UI and the eval).
     assert result.web_queries == ["company invoice count"]
@@ -163,19 +167,29 @@ async def test_parallel_searches_get_numbers_that_continue() -> None:
     assert result.web_citations == [1, 4]
 
 
-async def test_search_rounds_are_capped() -> None:
-    # The model keeps asking; after the cap the tool answers with a note
-    # instead of searching, and the model must answer from what it has.
+async def test_after_the_search_budget_the_model_must_answer() -> None:
+    # Two searches are allowed; the third call sends tool_choice "none", so
+    # the model answers from what it has instead of searching forever.
     rounds = settings.web_max_searches
     llm = FakeLLM(
-        [SearchRequest(queries=[f"q{i}"]) for i in range(rounds + 1)]
+        [SearchRequest(queries=[f"q{i}"]) for i in range(rounds)]
         + [agent_reply("Moved [W1].", source="web", cited_web=[1])]
     )
     web = FakeWebSearcher([FBR_PAGE])
     result = await generate_with_tools(QUESTION, CHUNKS, llm, web)
     assert len(web.queries) == rounds
-    assert "Search limit reached" in llm.calls[-1].prompt
+    assert llm.tools_allowed == [True] * rounds + [False]
     assert result.answerable is True
+
+
+async def test_tool_calls_over_the_budget_are_not_run() -> None:
+    # Defence in depth: if a model still asked for a search, none would run.
+    trace = WebTrace(rounds=settings.web_max_searches)
+    web = FakeWebSearcher([FBR_PAGE])
+    blocks = await run_tool_calls([ToolCall(id="t1", query="again")], web, trace)
+    assert web.queries == []
+    assert blocks[0]["is_error"] is True
+    assert "Search limit reached" in blocks[0]["content"]
 
 
 async def test_failed_search_is_reported_to_the_model_not_the_user() -> None:
@@ -184,7 +198,7 @@ async def test_failed_search_is_reported_to_the_model_not_the_user() -> None:
     )
     result = await generate_with_tools(QUESTION, CHUNKS, llm, FakeWebSearcher(fail=True))
     assert "Web search is unavailable" in llm.calls[1].prompt
-    assert result.answer == settings.refusal_messages["en"]
+    assert result.answer == settings.web_refusal_messages["en"]
 
 
 async def test_injected_page_text_stays_escaped_data_and_is_flagged() -> None:

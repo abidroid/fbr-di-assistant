@@ -36,7 +36,7 @@ router = APIRouter(tags=["ask"])
         "**Web search (agentic):** the model also has a `web_search` tool and decides itself, "
         "through tool calling, whether your documents answer the question. If they do not, it "
         "searches the web and answers from the results: `answer_source` is `web`, the answer "
-        "starts with \"From the web (not your documents):\", cites `[W1]`-style markers listed "
+        'starts with "From the web (not your documents):", cites `[W1]`-style markers listed '
         "in `web_sources` (URL, title, snippet), never in `citations`. If neither answers, "
         "it refuses. Off when `TAVILY_API_KEY` is not set.\n\n"
         "`retrieved_chunks` shows what the answer was generated from, with cosine similarity "

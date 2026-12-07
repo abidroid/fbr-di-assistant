@@ -253,6 +253,11 @@ class Settings(BaseSettings):
         "en": "From the web (not your documents):",
         "ur": "ویب سے (آپ کی دستاویزات سے نہیں):",
     }
+    # Refusal after the model searched the web too: both sources were tried.
+    web_refusal_messages: dict[str, str] = {
+        "en": "I couldn't find this in your documents or on the web.",
+        "ur": "مجھے یہ معلومات نہ آپ کی دستاویزات میں ملیں اور نہ ہی ویب پر۔",
+    }
     web_disclaimers: dict[str, str] = {
         "en": "Web sources can be outdated or wrong; check the linked pages.",
         "ur": "ویب ذرائع پرانے یا غلط ہو سکتے ہیں؛ دیے گئے لنکس خود دیکھ لیں۔",

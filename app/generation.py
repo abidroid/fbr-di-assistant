@@ -182,6 +182,7 @@ class LLM(Protocol):
         schema: type[SchemaT],
         effort: Effort,
         max_tokens: int,
+        allow_tools: bool = True,
     ) -> AgentStep[SchemaT]:
         """Run one turn of a conversation in which the model may call tools.
 
@@ -193,6 +194,8 @@ class LLM(Protocol):
             schema: Pydantic model the final answer must match.
             effort: How much the model may reason.
             max_tokens: Cap on generated tokens.
+            allow_tools: False once the search budget is used up: the tools stay
+                defined (the history contains tool calls) but the model must answer.
 
         Returns:
             The tool calls it made, or its final answer.
@@ -327,6 +330,7 @@ class ClaudeLLM:
         schema: type[SchemaT],
         effort: Effort,
         max_tokens: int,
+        allow_tools: bool = True,
     ) -> AgentStep[SchemaT]:
         """Run one turn with tools; the final answer is constrained to the schema.
 
@@ -347,6 +351,8 @@ class ClaudeLLM:
             schema: Pydantic model the final answer must match.
             effort: How much the model may reason.
             max_tokens: Cap on generated tokens.
+            allow_tools: False sends ``tool_choice: none`` (accepted on Sonnet
+                5.5, unlike forced use), so the model must write its answer.
 
         Returns:
             The step: tool calls, or the parsed answer (None if unusable).
@@ -360,6 +366,7 @@ class ClaudeLLM:
             "system": system,
             "messages": messages,
             "tools": tools,
+            "tool_choice": {"type": "auto" if allow_tools else "none"},
             "output_config": {
                 "effort": effort,
                 "format": {"type": "json_schema", "schema": transform_schema(schema)},
@@ -490,8 +497,9 @@ class FakeLLM:
         """
         self.replies: list[BaseModel | Exception | None] = list(replies)
         self.calls: list[LLMCall] = []
-        # Tool names offered on each agent_step call.
+        # Tool names offered on each agent_step call, and whether calling them was allowed.
         self.tools_seen: list[list[str]] = []
+        self.tools_allowed: list[bool] = []
 
     async def parse(
         self,
@@ -526,6 +534,7 @@ class FakeLLM:
         schema: type[SchemaT],
         effort: Effort,
         max_tokens: int,
+        allow_tools: bool = True,
     ) -> AgentStep[SchemaT]:
         """Record the call and play the next scripted step.
 
@@ -540,8 +549,11 @@ class FakeLLM:
         """
         self.calls.append(LLMCall(model, system, render_messages(messages), schema))
         self.tools_seen.append([tool["name"] for tool in tools])
+        self.tools_allowed.append(allow_tools)
         reply = self._take(schema)
         if isinstance(reply, SearchRequest):
+            # The real API cannot return a tool call under tool_choice "none".
+            assert allow_tools, "FakeLLM: SearchRequest scripted after the search budget"
             turn = len(self.calls)
             calls = [
                 ToolCall(id=f"toolu_fake_{turn}_{index}", query=query)
@@ -647,7 +659,9 @@ the answer, answer ONLY from them, cite every claim like [1] or [2][3], set "sou
 2. Search only when the documents do not contain the answer (or there are none): call \
 web_search with a short, specific query. Then answer only from the <web_result n="W..."> \
 blocks it returns, cite every claim like [W1] or [W2][W3], set "source" to "web" and list \
-the cited numbers without the W in "cited_web". Prefer official sources such as fbr.gov.pk.
+the cited numbers without the W in "cited_web". Prefer official sources such as fbr.gov.pk. \
+One search is usually enough: as soon as the results contain the answer (a fact, or a page \
+URL), give the final answer. Search again only with a clearly better query.
 3. Keep the two kinds of sources apart: never cite a web result with a plain number or a \
 document with a W number, and never say a web page is one of the user's documents.
 4. If neither the documents nor the web results contain the answer, set "answerable" to \
@@ -672,7 +686,8 @@ WEB_SEARCH_TOOL: dict[str, Any] = {
     "name": "web_search",
     "description": (
         "Search the public web. Use it ONLY when the user's documents in the message do not "
-        "contain the answer. Returns numbered <web_result> blocks (W1, W2, ...) with the page "
+        "contain the answer; once the results answer the question, stop searching and answer. "
+        "Returns numbered <web_result> blocks (W1, W2, ...) with the page "
         "URL, title and an extract; cite them as [W1]."
     ),
     "input_schema": {
@@ -1152,9 +1167,12 @@ async def run_agent(
         The final step; its ``parsed`` is None if no usable answer came back.
     """
     retried = False
-    # One model call per round; the two extra rounds give the model a turn to
-    # answer after its last allowed search, and after one refused over the cap.
+    # One model call per round. While searches are left the model may call the
+    # tool; after that it is called with tool_choice "none" and must answer.
+    # (Without this, run 1 showed the model kept asking for searches after the
+    # cap until the loop ran out, and a findable answer became a refusal.)
     for _round in range(settings.web_max_searches + 2):
+        can_search = trace.rounds < settings.web_max_searches
         step = await llm.agent_step(
             model=settings.llm_model,
             system=build_agent_system_prompt(),
@@ -1163,6 +1181,7 @@ async def run_agent(
             schema=AgentAnswer,
             effort=settings.answer_effort,
             max_tokens=settings.answer_max_tokens,
+            allow_tools=can_search,
         )
         if not step.tool_calls:
             if step.parsed is None and not retried:
@@ -1252,6 +1271,9 @@ async def generate_with_tools(
         step = await run_agent(messages, llm, searcher, trace)
         retry = check_agent_answer(step.parsed, chunks, trace, language)
         result = replace(retry or refusal(language, "no_citation"), regenerated=True)
+    if not result.answerable and trace.queries:
+        # The documents AND the web were tried: say so, not just "documents".
+        result = replace(result, answer=settings.localised(settings.web_refusal_messages, language))
     return with_web_trace(result, trace)
 
 
