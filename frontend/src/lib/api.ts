@@ -94,12 +94,32 @@ export interface RetrievedChunk {
   rerank_score: number | null
 }
 
+/**
+ * WebSource: one web search result the model read, cited as [Wn].
+ * Kept apart from Citation on purpose: a web page is never one of the user's documents.
+ */
+export interface WebSource {
+  n: number
+  title: string
+  url: string
+  /** The extract the model read (plain text from the web: render as text only). */
+  snippet: string
+  cited: boolean
+  /** The extract contains instruction-like text; it was passed to the model as data only. */
+  suspicious: boolean
+}
+
+/** Where an answer comes from; "none" is a refusal. */
+export type AnswerSource = "documents" | "web" | "none"
+
 /** Timings: milliseconds per pipeline stage. */
 export interface Timings {
   guardrails: number
   retrieval: number
   rerank: number
   generation: number
+  /** Waiting for web searches (0 when the model did not search). */
+  web_search: number
   total: number
 }
 
@@ -113,6 +133,11 @@ export interface AskResponse {
   general_context: string | null
   chunk_count: number
   retrieved_chunks: RetrievedChunk[]
+  answer_source: AnswerSource
+  /** True if the model decided to search the web. */
+  web_searched: boolean
+  web_queries: string[]
+  web_sources: WebSource[]
   timings_ms: Timings
 }
 

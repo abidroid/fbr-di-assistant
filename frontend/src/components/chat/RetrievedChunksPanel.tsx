@@ -78,7 +78,7 @@ export function RetrievedChunksPanel({ chunks, citedNumbers }: RetrievedChunksPa
       <CollapsibleContent className="px-3 pb-3">
         {chunks.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            No chunk scored above the refusal threshold, so nothing was sent to the model.
+            No passage from your documents matched this question.
           </p>
         ) : (
           <ol className="space-y-2">

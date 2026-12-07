@@ -1,13 +1,16 @@
 /**
- * One assistant answer: text with clickable [n] citations, its sources,
- * the separate "general context" note, timings, and the chunks panel.
+ * One assistant answer: a badge saying where it comes from, text with
+ * clickable [n] (document) and [Wn] (web) citations, its sources, the
+ * separate "general context" note, timings, and the chunks and web panels.
  */
-import { BookOpen, Info, Lightbulb } from "lucide-react"
+import { BookOpen, FileText, Globe, Info, Lightbulb } from "lucide-react"
 import { Fragment, useState, type ReactNode } from "react"
 
 import { RetrievedChunksPanel } from "@/components/chat/RetrievedChunksPanel"
-import type { AskResponse, Citation } from "@/lib/api"
-import { formatPages, formatSection } from "@/lib/format"
+import { WebSourcesPanel } from "@/components/chat/WebSourcesPanel"
+import { Badge } from "@/components/ui/badge"
+import type { AskResponse, Citation, WebSource } from "@/lib/api"
+import { formatPages, formatSection, webSourceId } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 /** How long a clicked source stays highlighted. */
@@ -17,31 +20,60 @@ const HIGHLIGHT_MS = 1500
 const sourceId = (answerId: string, n: number) => `${answerId}-source-${n}`
 
 /**
- * Split the answer on "[n]" markers and turn each valid one into a button.
+ * Split the answer on "[n]" and "[Wn]" markers and turn each valid one into a button.
  *
- * Only numbers present in `citations` become links; the backend already
- * removed markers that point to no retrieved chunk.
+ * Only numbers the backend listed become links (it already removed markers
+ * pointing to nothing). Document and web markers look different, so a web
+ * page can never be mistaken for one of the user's documents.
  */
-function renderWithCitations(text: string, citations: Citation[], onCite: (n: number) => void): ReactNode[] {
+function renderWithCitations(
+  text: string,
+  citations: Citation[],
+  webSources: WebSource[],
+  onCite: (n: number) => void,
+  onCiteWeb: (n: number) => void,
+): ReactNode[] {
   const valid = new Set(citations.map((c) => c.n))
-  // split() with a capture group keeps the captured numbers in the result:
-  // "a [1] b" -> ["a ", "1", " b"], so odd indexes are the numbers.
-  return text.split(/\[(\d+)\]/g).map((part, i) => {
+  const validWeb = new Set(webSources.filter((w) => w.cited).map((w) => w.n))
+  // split() with a capture group keeps the captured markers in the result:
+  // "a [1] b [W2]" -> ["a ", "1", " b ", "W2", ""], so odd indexes are markers.
+  return text.split(/\[(W?\d+)\]/g).map((part, i) => {
     if (i % 2 === 0) return <Fragment key={i}>{part}</Fragment>
-    const n = Number(part)
-    if (!valid.has(n)) return <Fragment key={i}>[{part}]</Fragment>
+    const isWeb = part.startsWith("W")
+    const n = Number(isWeb ? part.slice(1) : part)
+    if (!(isWeb ? validWeb : valid).has(n)) return <Fragment key={i}>[{part}]</Fragment>
     return (
       <button
         key={i}
         type="button"
-        onClick={() => onCite(n)}
-        className="mx-0.5 rounded bg-primary/10 px-1 align-baseline font-mono text-xs font-semibold text-primary hover:bg-primary/20"
-        aria-label={`Go to source ${n}`}
+        onClick={() => (isWeb ? onCiteWeb(n) : onCite(n))}
+        className={cn(
+          "mx-0.5 rounded px-1 align-baseline font-mono text-xs font-semibold",
+          isWeb ? "bg-sky-100 text-sky-800 hover:bg-sky-200" : "bg-primary/10 text-primary hover:bg-primary/20",
+        )}
+        aria-label={isWeb ? `Go to web source ${n}` : `Go to source ${n}`}
       >
-        [{n}]
+        [{part}]
       </button>
     )
   })
+}
+
+/** Where the answer comes from, so the user knows how far to trust it. */
+function SourceBadge({ response }: { response: AskResponse }) {
+  if (!response.answerable) return null
+  if (response.answer_source === "web") {
+    return (
+      <Badge className="border-sky-200 bg-sky-100 text-sky-800">
+        <Globe className="size-3" /> Answered from the web
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant="secondary">
+      <FileText className="size-3" /> From your documents
+    </Badge>
+  )
 }
 
 /** The numbered list of sources behind the answer. */
@@ -81,6 +113,7 @@ function TimingsLine({ timings }: { timings: AskResponse["timings_ms"] }) {
     <p className="text-[11px] text-muted-foreground">
       {s(timings.total)} total · retrieval {s(timings.retrieval)} · rerank {s(timings.rerank)} · generation{" "}
       {s(timings.generation)}
+      {timings.web_search > 0 && <> · web search {s(timings.web_search)}</>}
     </p>
   )
 }
@@ -96,11 +129,16 @@ export function AnswerCard({ response }: { response: AskResponse }) {
     window.setTimeout(() => setHighlighted(null), HIGHLIGHT_MS)
   }
 
+  function goToWebSource(n: number) {
+    document.getElementById(webSourceId(answerId, n))?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+  }
+
   return (
     <div className="space-y-3">
+      <SourceBadge response={response} />
       {response.answerable ? (
         <p dir="auto" className="whitespace-pre-wrap text-sm leading-relaxed">
-          {renderWithCitations(response.answer, response.citations, goToSource)}
+          {renderWithCitations(response.answer, response.citations, response.web_sources, goToSource, goToWebSource)}
         </p>
       ) : (
         // A refusal looks different on purpose: the user must not mistake it for an answer.
@@ -127,6 +165,15 @@ export function AnswerCard({ response }: { response: AskResponse }) {
         chunks={response.retrieved_chunks}
         citedNumbers={new Set(response.citations.map((c) => c.n))}
       />
+      {response.web_searched && (
+        <WebSourcesPanel
+          answerId={answerId}
+          queries={response.web_queries}
+          sources={response.web_sources}
+          searchMs={response.timings_ms.web_search}
+          defaultOpen={response.answer_source === "web"}
+        />
+      )}
       <TimingsLine timings={response.timings_ms} />
     </div>
   )

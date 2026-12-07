@@ -26,3 +26,22 @@ export function formatSection(path: string[]): string {
 export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
 }
+
+/**
+ * Return a web URL only if it is plain http(s), otherwise null.
+ * The backend already drops other schemes; checking again here means a
+ * "javascript:" link can never reach an href, whatever the API returns.
+ */
+export function safeUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null
+  } catch {
+    return null
+  }
+}
+
+/** The DOM id of web source n in one answer (unique per answer). */
+export function webSourceId(answerId: string, n: number): string {
+  return `${answerId}-web-${n}`
+}
