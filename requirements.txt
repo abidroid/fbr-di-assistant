@@ -200,6 +200,7 @@ httpx==0.28.1
     #   docling-slim
     #   fastapi
     #   fastapi-cloud-cli
+    #   fbr-di-assistant
     #   huggingface-hub
     #   jupyterlab
     #   langchain-core

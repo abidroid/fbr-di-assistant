@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     # Separates local experiments from the deployed app in the Langfuse UI.
     langfuse_environment: str = "dev"
+    # Web search (Tavily). Without a key the agent has no web tool and answers
+    # from the documents only, exactly as before.
+    tavily_api_key: SecretStr | None = None
 
     # --- Auth ---------------------------------------------------------------
     jwt_algorithm: str = "HS256"
@@ -227,6 +230,33 @@ class Settings(BaseSettings):
     )
     # The verdict JSON is a few tokens; a small cap keeps the call cheap.
     classifier_max_tokens: int = 64
+
+    # --- Web search agent ---------------------------------------------------
+    # The answering model gets a web_search tool and decides itself whether the
+    # documents are enough. False (or no TAVILY_API_KEY) = documents only.
+    web_search_enabled: bool = True
+    tavily_url: str = "https://api.tavily.com/search"
+    # Rounds of tool calls per question. One search is the normal case; a
+    # second lets the model refine a query that found nothing useful. A cap
+    # keeps cost and latency bounded whatever the model decides.
+    web_max_searches: int = 2
+    # Results per search: enough for two or three sources, few enough that
+    # the prompt stays small (each result is capped below).
+    web_max_results: int = 5
+    web_result_max_chars: int = 1500
+    web_timeout_s: float = 15.0
+    # Attempts per search (first try + retries) before the tool reports an error.
+    web_max_retries: int = 2
+    # Code (not the model) puts this in front of every web answer, so a user can
+    # never mistake web text for something their documents say.
+    web_answer_labels: dict[str, str] = {
+        "en": "From the web (not your documents):",
+        "ur": "ویب سے (آپ کی دستاویزات سے نہیں):",
+    }
+    web_disclaimers: dict[str, str] = {
+        "en": "Web sources can be outdated or wrong; check the linked pages.",
+        "ur": "ویب ذرائع پرانے یا غلط ہو سکتے ہیں؛ دیے گئے لنکس خود دیکھ لیں۔",
+    }
     # USD per million tokens (Anthropic list prices, Nov 2026). Our code turns
     # token counts into cost with this table instead of relying on Langfuse's
     # built-in prices, which may not know models this new. Cache reads cost
