@@ -16,10 +16,17 @@ How the reported numbers are built:
     hit rate@k = mean of ``hit_at_k`` over answerable questions
     recall@k   = mean of ``recall_at_k``
     MRR        = mean of ``reciprocal_rank``
+
+Routing metrics (Assignment 07, web search agent) are at the end:
+    search-decision accuracy = share of questions where the model searched
+        exactly when it should (``expected_search``)
+    outcome accuracy = share answered from the right place (or refused)
 """
 
+import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -165,3 +172,105 @@ def mean_ignoring_none(values: Iterable[float | None]) -> float | None:
     if not scores:
         return None
     return sum(scores) / len(scores)
+
+
+# --- Routing (web search agent) ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RoutingCase:
+    """What the agent did for one routing question.
+
+    Attributes:
+        expected: Where a correct answer comes from: ``documents``, ``web`` or ``none``.
+        searched: True if the model called web_search at least once.
+        answer_source: Where the answer came from (``none`` for a refusal).
+        total_ms: Whole pipeline time.
+        web_search_ms: Time spent waiting for searches.
+    """
+
+    expected: str
+    searched: bool
+    answer_source: str
+    total_ms: float
+    web_search_ms: float
+
+
+def expected_search(expected: str) -> bool:
+    """Say whether the right decision is to search.
+
+    The documents cannot answer ``web`` and ``none`` questions, so the agent
+    should look on the web; it cannot know that the web has nothing either
+    without searching. Only ``documents`` questions must not search.
+
+    Args:
+        expected: The question's expected route.
+
+    Returns:
+        True if a correct agent searches.
+    """
+    return expected != "documents"
+
+
+def decision_correct(case: RoutingCase) -> bool:
+    """Say whether the agent searched exactly when it should have."""
+    return case.searched == expected_search(case.expected)
+
+
+def outcome_correct(case: RoutingCase) -> bool:
+    """Say whether the answer came from the right place (a refusal for ``none``)."""
+    return case.answer_source == case.expected
+
+
+def routing_accuracy(cases: Sequence[RoutingCase]) -> dict[str, Any]:
+    """Summarise routing decisions overall and per expected route.
+
+    Args:
+        cases: One per routing question.
+
+    Returns:
+        ``search_decision`` and ``outcome`` accuracies (0-1, None if no
+        cases) overall, and ``per_route`` with the same pair plus a count.
+    """
+
+    def rates(group: Sequence[RoutingCase]) -> dict[str, Any]:
+        if not group:
+            return {"n": 0, "search_decision": None, "outcome": None}
+        return {
+            "n": len(group),
+            "search_decision": sum(map(decision_correct, group)) / len(group),
+            "outcome": sum(map(outcome_correct, group)) / len(group),
+        }
+
+    routes = ("documents", "web", "none")
+    summary = rates(cases)
+    summary["per_route"] = {
+        route: rates([case for case in cases if case.expected == route]) for route in routes
+    }
+    return summary
+
+
+def latency_summary(cases: Sequence[RoutingCase]) -> dict[str, float | None]:
+    """Compare latency with and without a web search.
+
+    Args:
+        cases: One per routing question.
+
+    Returns:
+        Median total time of questions answered without and with a search,
+        their difference (the extra latency a search adds), and the median
+        time spent inside the searches themselves. None where a group is empty.
+    """
+
+    def median(values: Sequence[float]) -> float | None:
+        return round(statistics.median(values), 1) if values else None
+
+    without = median([case.total_ms for case in cases if not case.searched])
+    with_search = median([case.total_ms for case in cases if case.searched])
+    extra = None if without is None or with_search is None else round(with_search - without, 1)
+    return {
+        "median_total_ms_no_search": without,
+        "median_total_ms_with_search": with_search,
+        "median_extra_ms": extra,
+        "median_web_search_ms": median([c.web_search_ms for c in cases if c.searched]),
+    }

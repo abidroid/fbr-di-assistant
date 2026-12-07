@@ -33,6 +33,7 @@ EXPECTED_SPLIT: dict[Category, tuple[int, int]] = {
     Category.SCREENSHOT: (2, 1),
     Category.VERSION_SENSITIVE: (2, 1),
     Category.UNANSWERABLE: (5, 3),
+    Category.WEB_NEEDED: (0, 0),  # only in the routing split
 }
 
 
@@ -70,8 +71,8 @@ def page_counts() -> dict[str, int]:
 
 
 def originals(questions: list[GoldenQuestion]) -> list[GoldenQuestion]:
-    """Return the questions that are not translations (the planned 50)."""
-    return [q for q in questions if q.translation_of is None]
+    """Return the planned 50: not translations, not the routing questions."""
+    return [q for q in questions if q.translation_of is None and q.split != "routing"]
 
 
 def test_golden_set_has_50_original_questions(questions: list[GoldenQuestion]) -> None:
@@ -158,3 +159,25 @@ def test_every_labelled_page_exists(
         if not 1 <= page <= page_counts.get(source.doc, 0)
     }
     assert not out_of_range
+
+
+def test_routing_split_has_5_documents_5_web_2_neither(questions: list[GoldenQuestion]) -> None:
+    """Assignment 07: 12 routing questions with a known correct search decision."""
+    routing = [q for q in questions if q.split == "routing"]
+    assert Counter(q.expected_route for q in routing) == {"documents": 5, "web": 5, "none": 2}
+
+
+def test_web_needed_questions_have_no_sources() -> None:
+    """A web_needed question is not in the documents, so it carries no source labels."""
+    question = GoldenQuestion(
+        id="q999",
+        question="Who chairs FBR today?",
+        category=Category.WEB_NEEDED,
+        answerable=False,
+        sources=[],
+        reference_answer="The current chairman, from fbr.gov.pk.",
+        split="routing",
+    )
+    assert question.expected_route == "web"
+    with pytest.raises(ValueError, match="web_needed"):
+        GoldenQuestion(**{**question.model_dump(), "answerable": True})

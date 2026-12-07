@@ -143,7 +143,9 @@ def select_questions(split: str, language: str = "all") -> list[GoldenQuestion]:
     Returns:
         The questions, in file order.
     """
-    questions = load_golden_set()
+    # Routing questions belong to the web search evaluation
+    # (evals/run_routing_eval.py), never to the retrieval and answer runs.
+    questions = [q for q in load_golden_set() if q.split != "routing"]
     if split != "all":
         questions = [q for q in questions if q.split == split]
     if language == "en":

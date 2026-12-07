@@ -28,6 +28,14 @@ class Category(StrEnum):
     SCREENSHOT = "screenshot"
     VERSION_SENSITIVE = "version_sensitive"
     UNANSWERABLE = "unanswerable"
+    # Assignment 07: not in the documents, but answerable from the public web.
+    WEB_NEEDED = "web_needed"
+
+
+# Categories whose questions the documents cannot answer (no source labels).
+NOT_IN_DOCUMENTS = {Category.UNANSWERABLE, Category.WEB_NEEDED}
+
+Route = Literal["documents", "web", "none"]
 
 
 class Source(BaseModel):
@@ -65,7 +73,8 @@ class GoldenQuestion(BaseModel):
             report can compare the same question in both languages; None otherwise.
         sources: Where the answer lives; empty exactly when unanswerable.
         reference_answer: The correct answer in one or two sentences.
-        split: ``tune`` (used while tuning) or ``heldout`` (reported only).
+        split: ``tune`` (used while tuning), ``heldout`` (reported only) or
+            ``routing`` (the web search agent's routing evaluation only).
     """
 
     id: str = Field(pattern=r"^q\d{3}$")
@@ -76,7 +85,7 @@ class GoldenQuestion(BaseModel):
     translation_of: str | None = Field(default=None, pattern=r"^q\d{3}$")
     sources: list[Source]
     reference_answer: str = Field(min_length=1)
-    split: Literal["tune", "heldout"]
+    split: Literal["tune", "heldout", "routing"]
 
     @model_validator(mode="after")
     def sources_match_answerable(self) -> "GoldenQuestion":
@@ -88,14 +97,29 @@ class GoldenQuestion(BaseModel):
         Raises:
             ValueError: If ``answerable``, ``category`` and ``sources`` disagree.
         """
-        is_unanswerable_category = self.category is Category.UNANSWERABLE
-        if self.answerable == is_unanswerable_category:
-            raise ValueError("category 'unanswerable' must go with answerable=false and only then")
+        not_in_documents = self.category in NOT_IN_DOCUMENTS
+        if self.answerable == not_in_documents:
+            raise ValueError(
+                "categories 'unanswerable' and 'web_needed' must go with answerable=false "
+                "and only then"
+            )
         if self.answerable and not self.sources:
             raise ValueError("an answerable question needs at least one source")
         if not self.answerable and self.sources:
             raise ValueError("an unanswerable question must have no sources")
         return self
+
+    @property
+    def expected_route(self) -> Route:
+        """Where a correct answer comes from, for the routing evaluation.
+
+        Returns:
+            ``documents`` if the corpus answers it, ``web`` if only the web
+            does, ``none`` if neither does (the agent must refuse).
+        """
+        if self.answerable:
+            return "documents"
+        return "web" if self.category is Category.WEB_NEEDED else "none"
 
     def labels(self) -> list[SourceLabel]:
         """Return the sources in the form the metric functions take.
